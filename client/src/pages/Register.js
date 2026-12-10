@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { 
@@ -10,8 +10,6 @@ import {
   Grid, 
   Paper,
   Alert,
-  FormControlLabel,
-  Checkbox,
   styled,
   useTheme,
   alpha,
@@ -67,8 +65,6 @@ const Register = () => {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [showAdminOption, setShowAdminOption] = useState(false);
   const [formFocus, setFormFocus] = useState({});
   
   const { name, email, password, password2, phoneNumber } = formData;
@@ -76,18 +72,6 @@ const Register = () => {
   const navigate = useNavigate();
   const { error, isAuthenticated } = useSelector(state => state.auth);
   const [localError, setLocalError] = useState('');
-
-  // Secret key press combination to show admin option (Ctrl+Shift+A)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'A') {
-        setShowAdminOption(prev => !prev);
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   const onChange = e => setFormData({ ...formData, [e.target.name]: e.target.value });
 
@@ -102,8 +86,7 @@ const Register = () => {
         name, 
         email, 
         password, 
-        phoneNumber,
-        role: isAdmin ? 'admin' : 'client'
+        phoneNumber
       }));
     }
   };
@@ -290,22 +273,6 @@ const Register = () => {
                   </Fade>
                 </Grid>
                 
-                {showAdminOption && (
-                  <Grid item xs={12}>
-                    <Fade in timeout={2000}>
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={isAdmin}
-                            onChange={(e) => setIsAdmin(e.target.checked)}
-                            color="primary"
-                          />
-                        }
-                        label="Register as Admin"
-                      />
-                    </Fade>
-                  </Grid>
-                )}
               </Grid>
               
               <Fade in timeout={2200}>

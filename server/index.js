@@ -5,6 +5,7 @@ const dotenv = require('dotenv');
 const path = require('path');
 const { createServer } = require('http');
 const { Server } = require('socket.io');
+const jwt = require('jsonwebtoken');
 const authRoutes = require('./routes/auth');
 const bookingRoutes = require('./routes/bookings');
 const serviceRoutes = require('./routes/services');
@@ -60,6 +61,27 @@ app.use('/uploads', (req, res, next) => {
   lastModified: true
 }));
 
+// Socket.io authentication: reject unauthenticated sockets before any
+// room join / message relay. Clients must pass the JWT as
+// `auth: { token }` (or the `x-auth-token` header), matching the HTTP API.
+io.use((socket, next) => {
+  const token =
+    (socket.handshake.auth && socket.handshake.auth.token) ||
+    socket.handshake.headers['x-auth-token'];
+
+  if (!token) {
+    return next(new Error('Authentication error: no token provided'));
+  }
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    socket.data.user = decoded.user;
+    next();
+  } catch (err) {
+    return next(new Error('Authentication error: invalid token'));
+  }
+});
+
 // Socket.io connection handling
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
@@ -70,26 +92,30 @@ io.on('connection', (socket) => {
   });
 
   // Join a chat room
-  socket.on('join_chat', ({ serviceId, providerId }) => {
+  socket.on('join_chat', ({ serviceId, providerId } = {}) => {
+    if (!serviceId || !providerId) return;
     const room = `chat_${serviceId}_${providerId}`;
     socket.join(room);
     console.log(`Client ${socket.id} joined room: ${room}`);
   });
 
   // Handle new messages
-  socket.on('new_message', ({ serviceId, providerId, message }) => {
+  socket.on('new_message', ({ serviceId, providerId, message } = {}) => {
+    if (!serviceId || !providerId) return;
     const room = `chat_${serviceId}_${providerId}`;
     socket.to(room).emit('receive_message', message);
   });
 
   // Handle typing status
-  socket.on('typing', ({ serviceId, providerId, isTyping, userName }) => {
+  socket.on('typing', ({ serviceId, providerId, isTyping, userName } = {}) => {
+    if (!serviceId || !providerId) return;
     const room = `chat_${serviceId}_${providerId}`;
     socket.to(room).emit('typing_status', { isTyping, userName });
   });
 
   // Leave chat room
-  socket.on('leave_chat', ({ serviceId, providerId }) => {
+  socket.on('leave_chat', ({ serviceId, providerId } = {}) => {
+    if (!serviceId || !providerId) return;
     const room = `chat_${serviceId}_${providerId}`;
     socket.leave(room);
     console.log(`Client ${socket.id} left room: ${room}`);

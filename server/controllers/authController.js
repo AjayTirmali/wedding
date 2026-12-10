@@ -7,7 +7,7 @@ const userManagement = require('../utils/userManagement');
 // Register a new user
 exports.register = async (req, res) => {
   try {
-    const { name, email, password, phoneNumber, role } = req.body;
+    const { name, email, password, phoneNumber } = req.body;
 
     // Check if user already exists
     let user = await User.findOne({ email });
@@ -21,7 +21,10 @@ exports.register = async (req, res) => {
       email,
       password,
       phoneNumber,
-      role: role || 'client' // Default to client if no role provided
+      // Never trust a client-supplied role: self-registration is always
+      // 'client'. Admin promotion only via the admin-gated
+      // makeAdmin / updateUserRole endpoints.
+      role: 'client'
     });
 
     await user.save();

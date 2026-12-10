@@ -1,5 +1,6 @@
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
 const User = require('../models/User');
 const Service = require('../models/Service');
@@ -17,20 +18,54 @@ exports.createOrder = async (req, res) => {
   try {
     const { amount, services } = req.body;
 
-    // Validate services
-    const serviceIds = services.map(service => service._id);
-    const validServices = await Service.find({ _id: { $in: serviceIds } });
-    
-    if (validServices.length !== services.length) {
+    if (!Array.isArray(services) || services.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'At least one service is required'
+      });
+    }
+
+    // Accept either full service objects ({ _id }) or bare IDs.
+    const serviceIds = services.map(service =>
+      service && typeof service === 'object' ? service._id : service
+    );
+
+    if (serviceIds.some(id => !mongoose.Types.ObjectId.isValid(id))) {
       return res.status(400).json({
         success: false,
         message: 'One or more services are invalid'
       });
     }
 
+    const validServices = await Service.find({ _id: { $in: serviceIds } });
+    const priceById = new Map(
+      validServices.map(service => [service._id.toString(), service.price])
+    );
+
+    if (serviceIds.some(id => !priceById.has(id.toString()))) {
+      return res.status(400).json({
+        success: false,
+        message: 'One or more services are invalid'
+      });
+    }
+
+    // Never trust the client-supplied amount: recompute it from DB prices
+    // (same sum-of-prices logic the client uses for its cart total).
+    const serverTotal = serviceIds.reduce(
+      (sum, id) => sum + priceById.get(id.toString()),
+      0
+    );
+
+    if (amount !== undefined && Number(amount) !== serverTotal) {
+      return res.status(400).json({
+        success: false,
+        message: 'Amount does not match the selected services'
+      });
+    }
+
     // Create Razorpay order
     const options = {
-      amount: amount * 100, // amount in smallest currency unit (paise)
+      amount: serverTotal * 100, // amount in smallest currency unit (paise)
       currency: 'INR',
       receipt: `order_${Date.now()}`,
       payment_capture: 1 // Auto capture payment
@@ -42,7 +77,7 @@ exports.createOrder = async (req, res) => {
     const booking = await Booking.create({
       user: req.user.id,
       services: serviceIds,
-      totalAmount: amount,
+      totalAmount: serverTotal,
       razorpayOrderId: order.id,
       status: 'Pending',
       paymentStatus: 'pending'
@@ -73,24 +108,55 @@ exports.verifyPayment = async (req, res) => {
     const {
       razorpay_payment_id,
       razorpay_order_id,
-      razorpay_signature,
-      services,
-      amount
+      razorpay_signature
     } = req.body;
 
-    // Verify payment signature
+    if (!razorpay_payment_id || !razorpay_order_id || !razorpay_signature) {
+      return res.status(400).json({
+        success: false,
+        message: 'Missing payment verification fields'
+      });
+    }
+
+    // Verify payment signature (constant-time comparison)
     const body = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSignature = crypto
       .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
       .update(body.toString())
       .digest("hex");
 
-    const isAuthentic = expectedSignature === razorpay_signature;
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    const actualBuf = Buffer.from(String(razorpay_signature), 'utf8');
+    const isAuthentic =
+      expectedBuf.length === actualBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, actualBuf);
 
     if (!isAuthentic) {
       return res.status(400).json({
         success: false,
         message: 'Invalid payment signature'
+      });
+    }
+
+    const existingBooking = await Booking.findOne({
+      razorpayOrderId: razorpay_order_id
+    });
+
+    if (!existingBooking) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found'
+      });
+    }
+
+    // Only the user who created the order (or an admin) may confirm it.
+    if (
+      req.user.role !== 'admin' &&
+      existingBooking.user.toString() !== req.user.id
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to verify this payment'
       });
     }
 
@@ -105,13 +171,6 @@ exports.verifyPayment = async (req, res) => {
       },
       { new: true }
     ).populate('services');
-
-    if (!booking) {
-      return res.status(404).json({
-        success: false,
-        message: 'Booking not found'
-      });
-    }
 
     res.json({
       success: true,
@@ -140,8 +199,13 @@ exports.getPaymentDetails = async (req, res) => {
       });
     }
 
-    // Check if user is authorized to view this booking
-    if (req.user.role !== 'admin' && booking.user.toString() !== req.user.id) {
+    // Check if user is authorized to view this booking.
+    // `user` is populated, so compare its _id (booking.user.toString()
+    // on a populated doc never equals the requester's id).
+    const ownerId = booking.user && booking.user._id
+      ? booking.user._id.toString()
+      : null;
+    if (req.user.role !== 'admin' && ownerId !== req.user.id) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to view this payment'
