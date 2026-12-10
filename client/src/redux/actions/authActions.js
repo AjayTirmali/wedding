@@ -31,14 +31,14 @@ export const loadUser = () => async dispatch => {
 };
 
 // Register User
-export const register = ({ name, email, password, phoneNumber, role }) => async dispatch => {
+export const register = ({ name, email, password, phoneNumber }) => async dispatch => {
   const config = {
     headers: {
       'Content-Type': 'application/json'
     }
   };
 
-  const body = JSON.stringify({ name, email, password, phoneNumber, role });
+  const body = JSON.stringify({ name, email, password, phoneNumber });
 
   try {
     const result = await axios.post('/api/auth/register', body, config);

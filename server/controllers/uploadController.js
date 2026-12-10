@@ -1,6 +1,9 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif'];
 
 // Set storage engine
 const storage = multer.diskStorage({
@@ -14,7 +17,12 @@ const storage = multer.diskStorage({
     cb(null, uploadDir);
   },
   filename: function (req, file, cb) {
-    cb(null, `${Date.now()}-${file.originalname.replace(/\s+/g, '-')}`);
+    // Never use the client-supplied filename: `originalname` can contain
+    // path separators (`../../evil.js`). Generate a random name and keep
+    // only an allowlisted extension.
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeExt = ALLOWED_EXTENSIONS.includes(ext) ? ext : '';
+    cb(null, `${Date.now()}-${crypto.randomUUID()}${safeExt}`);
   }
 });
 
@@ -156,7 +164,19 @@ const deleteUpload = async (req, res) => {
     }
     
     const { filename } = req.params;
-    const filePath = path.join(__dirname, '../uploads', filename);
+
+    // Reject any filename containing separators / traversal, then verify
+    // the resolved path stays inside the uploads directory.
+    if (!filename || filename !== path.basename(filename)) {
+      return res.status(400).json({ msg: 'Invalid filename' });
+    }
+
+    const uploadsDir = path.resolve(__dirname, '../uploads');
+    const filePath = path.resolve(uploadsDir, filename);
+
+    if (!filePath.startsWith(uploadsDir + path.sep)) {
+      return res.status(400).json({ msg: 'Invalid filename' });
+    }
     
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ msg: 'File not found' });

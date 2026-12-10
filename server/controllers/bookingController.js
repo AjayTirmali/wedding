@@ -1,5 +1,7 @@
+const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
 const User = require('../models/User');
+const Service = require('../models/Service');
 
 // Get user's bookings
 exports.getUserBookings = async (req, res) => {
@@ -149,21 +151,56 @@ exports.createBooking = async (req, res) => {
       specialRequests
     } = req.body;
 
+    // Normalize services: accept bare IDs or full objects ({ _id }).
+    const serviceIds = Array.isArray(services)
+      ? services.map(service =>
+          service && typeof service === 'object' ? service._id : service
+        )
+      : [];
+
+    if (serviceIds.some(id => !mongoose.Types.ObjectId.isValid(id))) {
+      return res.status(400).json({ msg: 'One or more services are invalid' });
+    }
+
+    // totalAmount is required by the Booking schema but was never set here,
+    // so every create failed validation. Derive it from DB prices instead
+    // of trusting any client-supplied total.
+    let totalAmount = 0;
+    if (serviceIds.length > 0) {
+      const validServices = await Service.find({ _id: { $in: serviceIds } });
+      const priceById = new Map(
+        validServices.map(service => [service._id.toString(), service.price])
+      );
+
+      if (serviceIds.some(id => !priceById.has(id.toString()))) {
+        return res.status(400).json({ msg: 'One or more services are invalid' });
+      }
+
+      totalAmount = serviceIds.reduce(
+        (sum, id) => sum + priceById.get(id.toString()),
+        0
+      );
+    }
+
     const newBooking = new Booking({
       user: req.user.id,
       eventDate,
       eventType,
       guestCount,
       venue,
-      services,
+      services: serviceIds,
       budget,
-      specialRequests
+      specialRequests,
+      totalAmount
     });
 
     const booking = await newBooking.save();
     res.json(booking);
   } catch (err) {
     console.error(err.message);
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({ msg: 'Invalid booking data', errors: err.errors });
+    }
     res.status(500).send('Server error');
   }
 };
